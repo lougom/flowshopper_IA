@@ -1,14 +1,15 @@
-"""Configuration du projet : les chemins utilisés partout dans le repo.
-
-Ce fichier définit les chemins une seule fois. Les autres fichiers
-(modèles, évaluation, routes) les importent au lieu de les recalculer :
-    from src.config import DATA_DIR
-"""
+"""Configuration du projet : les chemins utilisés partout dans le repo."""
 
 from pathlib import Path
 
-# Racine du repo : paths.py est dans reco/flowshopper_IA/, donc parents[2].
-ROOT_DIR = Path(__file__).resolve().parents[2]
 
-# Dossier contenant les CSV (catalogue et historique d'achats).
-DATA_DIR = ROOT_DIR / "data"
+def trouver_data() -> Path:
+    # Remonte depuis ce fichier et prend le premier dossier "data" trouvé
+    for dossier in Path(__file__).resolve().parents:
+        if (dossier / "data").is_dir():
+               return dossier / "data"
+    # Rien trouvé : on renvoie un chemin quand même, l'erreur viendra à la lecture du CSV
+    return Path(__file__).resolve().parents[1] / "data"
+
+
+DATA_DIR = trouver_data()
