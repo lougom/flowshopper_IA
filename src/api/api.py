@@ -1,15 +1,21 @@
 import pandas as pd
 import os
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Query
 
 from paths import DATA_DIR
 from src.models.popular import Model as PopularModel
 from src.models.habitual import Model as HabitualModel
+from src.models.buy_again import Model as BuyAgainModel
+from src.models.similar import Model as SimilarModel
+from src.models.hybrid import Model as HybridModel
 
 app = FastAPI()
 # Modèles créés une seule fois, partagés par toutes les routes
 popular = PopularModel()
 habitual = HabitualModel()
+buy_again = BuyAgainModel()
+similar = SimilarModel()
+hybrid = HybridModel()
 
 # Dates de modification déjà lues : [commandes, catalogue]
 last_update = [None, None]
@@ -36,6 +42,9 @@ def update_data() -> None:
     # Les deux modèles utilisent les deux fichiers : on les réentraîne ensemble
     popular.fit(history, catalog)
     habitual.fit(history, catalog)
+    buy_again.fit(history, catalog)
+    similar.fit(history, catalog)
+    hybrid.fit(history, catalog)
 
     # On mémorise les nouvelles dates
     last_update = [date_commandes, date_catalogue]
@@ -53,9 +62,24 @@ def reco_usual(villager_id : str | None = None , k: int = 100):
     update_data()
     return habitual.recommend(villager_id, k=k)
 
-# @app.get("/reco/buy-again")
-# @app.get("/reco/similar")
-# @app.get("/reco/for-you")
+@app.get("/reco/buy-again")
+def reco_buy_again(villager_id: str, k: int = Query(10, ge=1, le=50)):
+    update_data()
+    return buy_again.recommend(villager_id, k=k)
+
+@app.get("/reco/similar")
+def reco_similar(product_id: str, villager_id: str | None = None,
+                 k: int = Query(10, ge=1, le=50)):
+    update_data()
+    if product_id not in similar.position:
+        raise HTTPException(status_code=404, detail="Produit inconnu")
+    return similar.recommend(villager_id, k=k, context={"product_id": product_id})
+
+@app.get("/reco/for-you")
+def reco_for_you(villager_id: str, k: int = Query(10, ge=1, le=50)):
+    update_data()
+    return hybrid.recommend(villager_id, k=k)
+
 # @app.post("/reco/events")
 # @app.delete("/reco/villagers/{id}")
 
