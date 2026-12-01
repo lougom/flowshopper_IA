@@ -4,6 +4,7 @@ Aucun apprentissage : fit compte les achats, recommend lit le classement.
 """
 
 import pandas as pd
+from src.filters import filters
 
 from src.interface import Suggestion
 
