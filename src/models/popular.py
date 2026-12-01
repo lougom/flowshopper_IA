@@ -35,6 +35,8 @@ class Model:
                   context: dict | None = None) -> list[Suggestion]:
         # Même liste pour tout le monde : villager_id n'est pas utilisé.
         top = self.ranking.head(k)
+        if villager_id is not None:
+            top = filters(top , villager_id)
         return [
             {
                 "product_id": row.product_id,
