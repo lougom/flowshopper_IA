@@ -1,7 +1,7 @@
 import pandas as pd
 
 from src.interface import Suggestion
-
+from src.filters import filters
 
 class Model:
     name = "habitual"
@@ -48,9 +48,12 @@ class Model:
             vid = str(villager_id)
             table = self.per_user[self.per_user["user_id"] == vid]
             total = self.dates_per_user.get(vid, 0)
+            
 
         top = table.sort_values("dates", ascending=False).head(k)
-
+        if villager_id is not None:
+            top = filters(top , villager_id)
+            
         suggestions = []
         for _, row in top.iterrows():
             if total is None:
