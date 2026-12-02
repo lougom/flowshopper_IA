@@ -3,6 +3,10 @@
 Découpage temporel : les modèles ne voient que les commandes d'avant la coupure,
 et on regarde la première commande de chaque villageois après la coupure.
 
+Il trace aussi la courbe « historique masqué » : on ne garde que les N dernières
+commandes de chaque villageois avant la coupure, et on regarde comment la qualité
+évolue (resultats/courbe_historique.png et .csv).
+
 Lancement, depuis la racine du repo :
     uv run python -m scripts.evaluer_modeles
 """
@@ -28,12 +32,17 @@ from src.models.buy_again import (
     preparer,
 )
 from src.models.buy_again import Model as BuyAgain
+from src.models.cold_start import Model as ColdStart
 from src.models.habitual import Model as Habitual
 from src.models.hybrid import Model as Hybrid
 from src.models.hybrid import normaliser
 from src.models.popular import Model as Popular
 
 K = 10
+
+# Nombres de commandes gardées par villageois pour la courbe (None = tout l'historique)
+HISTORIQUES = [0, 1, 2, 3, 5, 8, 12, 20, None]
+SORTIE = DATA_DIR.parent / "resultats"
 
 
 def paniers_suivants(history: pd.DataFrame, debut, fin) -> dict:
@@ -187,6 +196,86 @@ def evaluer_hybride(history, catalog, debut_test, fin) -> None:
     print(pd.DataFrame(lignes).T.round(4).to_string())
 
 
+def masquer(passe: pd.DataFrame, n) -> pd.DataFrame:
+    # Ne garde que les n dernières commandes de chaque villageois (n = 0 : aucune)
+    if n is None:
+        return passe
+    rang = passe.groupby("user_id")["order_date"].rank(method="dense", ascending=False)
+    return passe[rang <= n]
+
+
+def evaluer_courbe(history, catalog, debut_test, fin) -> pd.DataFrame:
+    """Qualité en fonction du nombre de commandes visibles par villageois."""
+    passe = history[history["order_date"] < debut_test]
+    preferences = pd.read_csv(DATA_DIR / "flowshopper_users.csv").rename(columns=str.strip)
+
+    # Mêmes villageois pour tous les points : ceux qui avaient déjà commandé avant la coupure
+    paniers = paniers_suivants(history, debut_test, fin)
+    paniers = {uid: p for uid, p in paniers.items() if uid in set(passe["user_id"])}
+    users = list(paniers)
+
+    lignes = []
+    for n in HISTORIQUES:
+        visible = masquer(passe, n)
+        hybrid, popular, cold = Hybrid(), Popular(), ColdStart()
+        # Sans aucune commande visible, les modèles n'apprennent que sur l'île : on garde
+        # une ligne bidon pour que fit ne plante pas, retirée juste après
+        hybrid.fit(visible if len(visible) else passe.head(1), catalog)
+        popular.fit(visible if len(visible) else passe.head(1), catalog)
+        cold.fit(visible if len(visible) else passe.head(1), catalog, preferences)
+        if len(visible) == 0:
+            hybrid.users = {}  # aucun villageois connu : seule la popularité reste
+
+        ile = [s["product_id"] for s in popular.recommend(villager_id=None, k=K)]
+        approches = {
+            "populaire": {uid: ile for uid in users},
+            "cold start (préférences)": {
+                uid: [s["product_id"] for s in cold.recommend(uid, k=K, context={"sans_filtre": True})]
+                for uid in users
+            },
+            "hybride": listes_depuis(
+                sum(hybrid.poids[nom] * m for nom, m in matrices(hybrid, users).items()),
+                users, hybrid.produits,
+            ),
+        }
+        for nom, listes in approches.items():
+            lignes.append({"commandes_visibles": -1 if n is None else n, "approche": nom,
+                           **mesurer(listes, paniers)})
+
+    courbe = pd.DataFrame(lignes)
+    print(f"\n=== Courbe « historique masqué » ({len(users)} villageois) ===")
+    print(courbe.pivot(index="commandes_visibles", columns="approche", values=f"NDCG@{K}")
+          .round(4).to_string())
+    return courbe
+
+
+def tracer_courbe(courbe: pd.DataFrame) -> None:
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    SORTIE.mkdir(exist_ok=True)
+    courbe.to_csv(SORTIE / "courbe_historique.csv", index=False)
+
+    # Abscisse : un cran par valeur testée ; la dernière (-1) est « tout l'historique »
+    etiquettes = [("tout" if n == -1 else str(n)) for n in sorted(courbe["commandes_visibles"].unique(),
+                                                                key=lambda n: 10**6 if n == -1 else n)]
+    fig, axes = plt.subplots(1, 3, figsize=(15, 4), sharex=True)
+    for ax, metrique in zip(axes, [f"Precision@{K}", f"Recall@{K}", f"NDCG@{K}"]):
+        for nom, groupe in courbe.groupby("approche"):
+            groupe = groupe.assign(x=groupe["commandes_visibles"].map(lambda n: 10**6 if n == -1 else n))
+            groupe = groupe.sort_values("x")
+            ax.plot(range(len(groupe)), groupe[metrique], marker="o", label=nom)
+        ax.set_title(metrique)
+        ax.set_xticks(range(len(etiquettes)), etiquettes)
+        ax.set_xlabel("commandes visibles par villageois")
+        ax.grid(alpha=0.3)
+    axes[0].legend()
+    fig.tight_layout()
+    fig.savefig(SORTIE / "courbe_historique.png", dpi=130)
+    print(f"Courbe enregistrée dans {SORTIE}")
+
+
 def main() -> None:
     history = preparer(pd.read_csv(DATA_DIR / "flowshopper_orders.csv").rename(columns=str.strip))
     catalog = pd.read_csv(DATA_DIR / "flowshopper_catalog.csv").rename(columns=str.strip)
@@ -196,6 +285,7 @@ def main() -> None:
 
     evaluer_buy_again(history, catalog, debut_test, fin)
     evaluer_hybride(history, catalog, debut_test, fin)
+    tracer_courbe(evaluer_courbe(history, catalog, debut_test, fin))
 
 
 if __name__ == "__main__":

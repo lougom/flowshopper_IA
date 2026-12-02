@@ -8,7 +8,7 @@ from src.filters import filters
 
 from src.interface import Suggestion
 
-
+    
 class Model:
     name = "popular"
 
