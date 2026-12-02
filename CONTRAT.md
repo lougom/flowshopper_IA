@@ -1,6 +1,6 @@
 # Contrat de la reco Flowshopper
 
-Version : v0.5 (01/12/2026)
+Version : v0.6 (02/12/2026), alignée sur le contrat d'interface v0.4 (sections 4, 5 et 6)
 
 ## Format commun d'une suggestion
 
@@ -47,7 +47,7 @@ Statut : fait.
 
 ## `GET /reco/usual`
 
-Paramètres : `villager_id` (facultatif : sans lui, classement de l'île), `k` (facultatif).
+Paramètres : `villager_id` (obligatoire), `k` (facultatif).
 
 Requête : `GET /reco/usual?villager_id=V-0001&k=2`
 
@@ -62,7 +62,7 @@ Réponse `200` :
 
 Villageois sans historique : `200` avec `[]`, pas une erreur.
 
-Statut : fait. Le filtre allergènes est en cours d'intégration dans `recommend`.
+Statut : fait.
 
 ---
 
@@ -85,7 +85,7 @@ Réponse `200` (exemple proposé) :
 
 Villageois sans historique : `200` avec `[]`.
 
-Statut : à faire.
+Statut : fait.
 
 ---
 
@@ -108,7 +108,7 @@ Réponse `200` (exemple proposé) :
 
 Produit inconnu : `404` avec `{ "detail": "Produit inconnu" }`.
 
-Statut : à faire.
+Statut : fait.
 
 ---
 
@@ -137,37 +137,62 @@ Réponse `200` (nouveau villageois, cold start, exemple proposé) :
 ]
 ```
 
-Statut : à faire. Seuil de l'historique à fixer.
+Statut : fait. Seuil du cold start : moins d'**1 commande** (la courbe « historique masqué » montre que l'hybride bat déjà le cold start dès la première, NDCG@10 0,65 contre 0,19). Un villageois effacé est traité comme nouveau.
+
+---
+
+## `GET /reco/cold-start`
+
+Paramètres : `villager_id` (facultatif), `k` (facultatif).
+
+Produits populaires, avec les catégories préférées en tête et le régime respecté. Même format que les autres routes.
+
+Statut : fait.
+
+---
+
+## Allergènes et régimes sans profil chez nous
+
+Les routes `popular`, `usual`, `similar`, `for-you` et `cold-start` acceptent `allergens` et `diets` (listes séparées par des virgules, ex. `allergens=milk,nuts`). Le site les passe pour un villageois sans consentement à la personnalisation (contrat, section 6). Ils ne sont pas stockés. Un profil reçu par `PUT /villagers/{id}` prime sur le CSV.
 
 ---
 
 ## `POST /events`
 
-Corps : liste d'événements envoyés par le site.
+Corps : `{ "events": [ … ] }`, 100 événements au plus (sinon `422`), enveloppe et types de la section 4 du contrat d'interface.
 
-Requête (format proposé, à valider avec l'équipe Web) :
+Réponse `202` :
 
 ```json
-[
-  { "villager_id": "V-0001", "product_id": "FS-0012", "type": "achat", "date": "2026-11-28" }
-]
+{ "accepted": 98, "rejected": [{ "id": "…", "reason": "unknown_product" }] }
 ```
 
-Réponse `202`, sans contenu.
+- Raisons : `invalid_schema`, `unknown_type`, `unknown_product`, `unknown_villager`, `consent_missing`, `too_old`.
+- Idempotent : un `id` déjà reçu est ignoré et compte dans `accepted`.
+- `consent_missing` : événement `analytics` (ne doit jamais arriver ici) ou `villagerId: null` hors `order_paid`.
+- `recommendation_dismissed` : le produit n'est plus proposé à ce villageois pour cette feature.
 
-Statut : à faire. Format à valider avec l'équipe Web.
+Statut : fait, en mock (mémoire). Les événements ne réentraînent pas encore les modèles.
 
 ---
 
+## `PUT /villagers/{id}`
+
+Corps : `diets`, `allergens`, `favoriteCategories`, `suggestionCount`, `source`, `updatedAt`. Remplace tout le profil. Réponse `204`.
+
+## `DELETE /villagers/{id}/profile`
+
+Oublie préférences et événements, l'identifiant reste valide. Réponse `204`.
+
 ## `DELETE /villagers/{id}`
 
-Paramètre : `id` (le villageois).
+Efface profil, préférences et événements ; la reco ne se sert plus de son historique. Réponse `204`, aussi pour un identifiant inconnu ou déjà effacé.
 
-Requête : `DELETE /villagers/V-0001`
+## `PUT /products/{id}/availability`
 
-Efface les événements et agrégats de ce villageois. Réponse `204`, sans contenu. Un identifiant inconnu ou déjà effacé est aussi traité comme un succès (`204`).
+Corps : `{ "available": false, "stock": 0, "updatedAt": "…" }`. Réponse `204` ; produit inconnu : `404`. Un produit `available: false` n'est jamais proposé. Un message plus ancien que le dernier connu est ignoré. Format à confirmer (issue #2).
 
-Statut : à faire.
+Statut : fait, en mock (mémoire).
 
 ---
 
@@ -182,6 +207,7 @@ Statut : à faire.
 
 ## Points ouverts
 
-- Format du corps de `POST /events` (équipe Web).
-- Seuil de l'historique pour passer du cold start à `for-you`.
+- Format de `PUT /products/{id}/availability` (issue #2).
+- Les événements `order_paid` ne réentraînent pas encore les modèles (CSV seulement).
+- Le `requestId` de la section 4 n'est pas renvoyé : la section 5 renvoie une simple liste.
 - Entrée `DECISIONS.md` pour la règle des allergènes inconnus.
