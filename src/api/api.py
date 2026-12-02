@@ -1,15 +1,16 @@
-import pandas as pd
 import os
+
+import pandas as pd
 from fastapi import FastAPI, HTTPException, Query, Response
 
 from paths import DATA_DIR
-from src.models.popular import Model as PopularModel
-from src.models.habitual import Model as HabitualModel
+from src.events import Disponibilite, Lot, Profil, recevoir, store
 from src.models.buy_again import Model as BuyAgainModel
-from src.models.similar import Model as SimilarModel
-from src.models.hybrid import Model as HybridModel
 from src.models.cold_start import Model as ColdStartModel
-from src.events import Event, Rupture, store
+from src.models.habitual import Model as HabitualModel
+from src.models.hybrid import Model as HybridModel
+from src.models.popular import Model as PopularModel
+from src.models.similar import Model as SimilarModel
 
 app = FastAPI()
 # Modèles créés une seule fois, partagés par toutes les routes
@@ -24,11 +25,12 @@ cold_start = ColdStartModel()
 last_update = [None, None, None]
 history = None
 catalog = None
+users = None
 
 
 def update_data() -> None:
     # Permet de modifier les variables globales ci-dessus
-    global last_update, history, catalog
+    global last_update, history, catalog, users
 
     # Dates de modification actuelles des deux fichiers
     date_commandes = os.path.getmtime(DATA_DIR / "flowshopper_orders.csv")
@@ -60,53 +62,113 @@ def update_data() -> None:
 # Initialisation des ( variables / modèles ) initiales 
 update_data()
 
+def liste(texte: str | None) -> list[str] | None:
+    # "milk,nuts" -> ["milk", "nuts"]
+    return [m.strip() for m in texte.split(",") if m.strip()] if texte else None
+
+
+def suggerer(route: str, appel, villager_id: str | None, k: int):
+    """Appelle le modèle, retire les produits en rupture ou ignorés, puis coupe à k.
+
+    appel(k) renvoie la liste du modèle. Quand il y a des produits à retirer, on demande
+    le maximum (50) pour que la liste reste pleine après le retrait.
+    """
+    try:
+        update_data()
+        exclus = store.exclusions(villager_id, route)
+        resultat = appel(50 if exclus else k)
+    except Exception:  # noqa: BLE001 - toute panne du modèle devient un 503
+        raise HTTPException(status_code=503, detail="Modèle indisponible")
+    return [s for s in resultat if s["product_id"] not in exclus][:k]
+
+
 @app.get("/reco/popular")
-def reco_popular(k: int = 10):
-    update_data()
-    return popular.recommend(villager_id=None, k=k)
+def reco_popular(k: int = Query(10, ge=1, le=50), villager_id: str | None = None,
+                 allergens: str | None = None, diets: str | None = None):
+    context = {"allergens": liste(allergens), "diets": liste(diets)}
+    return suggerer("popular", lambda n: popular.recommend(villager_id, k=n, context=context),
+                    villager_id, k)
 
 @app.get("/reco/usual")
-def reco_usual(villager_id : str | None = None , k: int = 100):
-    update_data()
-    return habitual.recommend(villager_id, k=k)
+def reco_usual(villager_id: str, k: int = Query(10, ge=1, le=50),
+               allergens: str | None = None):
+    if villager_id in store.effaces:
+        return []
+    context = {"allergens": liste(allergens)}
+    return suggerer("usual", lambda n: habitual.recommend(villager_id, k=n, context=context),
+                    villager_id, k)
 
 @app.get("/reco/buy-again")
 def reco_buy_again(villager_id: str, k: int = Query(10, ge=1, le=50)):
-    update_data()
-    return buy_again.recommend(villager_id, k=k)
+    if villager_id in store.effaces:
+        return []
+    return suggerer("buy-again", lambda n: buy_again.recommend(villager_id, k=n),
+                    villager_id, k)
 
 @app.get("/reco/similar")
 def reco_similar(product_id: str, villager_id: str | None = None,
-                 k: int = Query(10, ge=1, le=50)):
-    update_data()
-    if product_id not in similar.position:
+                 k: int = Query(10, ge=1, le=50), allergens: str | None = None):
+    try:
+        update_data()
+        connu = product_id in similar.position
+    except Exception:  # noqa: BLE001 - toute panne du modèle devient un 503
+        raise HTTPException(status_code=503, detail="Modèle indisponible")
+    if not connu:
         raise HTTPException(status_code=404, detail="Produit inconnu")
-    return similar.recommend(villager_id, k=k, context={"product_id": product_id})
+    context = {"product_id": product_id, "allergens": liste(allergens)}
+    return suggerer("similar", lambda n: similar.recommend(villager_id, k=n, context=context),
+                    villager_id, k)
 
 @app.get("/reco/for-you")
-def reco_for_you(villager_id: str, k: int = Query(10, ge=1, le=50)):
-    update_data()
-    # Historique trop court : on répond avec le cold start
-    if cold_start.est_nouveau(villager_id):
-        return cold_start.recommend(villager_id, k=k)
-    return hybrid.recommend(villager_id, k=k)
+def reco_for_you(villager_id: str, k: int = Query(10, ge=1, le=50),
+                 allergens: str | None = None, diets: str | None = None):
+    context = {"allergens": liste(allergens), "diets": liste(diets)}
+
+    def appel(n):
+        # Historique trop court, ou villageois effacé : on répond avec le cold start
+        if cold_start.est_nouveau(villager_id):
+            return cold_start.recommend(villager_id, k=n, context=context)
+        return hybrid.recommend(villager_id, k=n)
+
+    return suggerer("for-you", appel, villager_id, k)
 
 @app.get("/reco/cold-start")
-def reco_cold_start(villager_id: str | None = None, k: int = Query(10, ge=1, le=50)):
-    update_data()
-    return cold_start.recommend(villager_id, k=k)
+def reco_cold_start(villager_id: str | None = None, k: int = Query(10, ge=1, le=50),
+                    allergens: str | None = None, diets: str | None = None):
+    context = {"allergens": liste(allergens), "diets": liste(diets)}
+    return suggerer("cold-start", lambda n: cold_start.recommend(villager_id, k=n, context=context),
+                    villager_id, k)
+
+
+# --- Ce que le site envoie à la reco (contrat, sections 4 et 6) ---
 
 @app.post("/events", status_code=202)
-def receive_events(events: list[Event]):
-    # Mock : les événements sont gardés en mémoire (voir src/events.py)
-    store.add_events(events)
-    return Response(status_code=202)
+def receive_events(lot: Lot):
+    update_data()
+    return recevoir(lot.events, set(catalog["id"]), set(users["user_id"].astype(str)))
 
-@app.post("/ruptures", status_code=202)
-def receive_ruptures(ruptures: list[Rupture]):
-    # Mock : les ruptures de stock sont gardées en mémoire (voir src/events.py)
-    store.add_ruptures(ruptures)
-    return Response(status_code=202)
+@app.put("/villagers/{villager_id}", status_code=204)
+def put_villager(villager_id: str, profil: Profil):
+    # Le PUT remplace tout le profil : le renvoyer deux fois ne change rien
+    store.set_profil(villager_id, profil)
+    return Response(status_code=204)
 
-# @app.delete("/villagers/{id}")
+@app.delete("/villagers/{villager_id}/profile", status_code=204)
+def delete_profile(villager_id: str):
+    # Consentement retiré : préférences et événements oubliés, identifiant toujours valide
+    store.retirer_profil(villager_id)
+    return Response(status_code=204)
 
+@app.delete("/villagers/{villager_id}", status_code=204)
+def delete_villager(villager_id: str):
+    # Effacement RGPD ; un identifiant inconnu ou déjà effacé est aussi un succès
+    store.effacer(villager_id)
+    return Response(status_code=204)
+
+@app.put("/products/{product_id}/availability", status_code=204)
+def put_availability(product_id: str, dispo: Disponibilite):
+    update_data()
+    if product_id not in set(catalog["id"]):
+        raise HTTPException(status_code=404, detail="Produit inconnu")
+    store.set_disponibilite(product_id, dispo)
+    return Response(status_code=204)
