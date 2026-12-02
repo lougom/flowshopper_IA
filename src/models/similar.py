@@ -159,8 +159,9 @@ class Model:
             & (table["cle"] != source["cle"])
         ].sort_values("score", ascending=False)
 
-        if villager_id is not None and not table.empty:
-            table = filters(table, villager_id)
+        allergenes = (context or {}).get("allergens")
+        if (villager_id is not None or allergenes) and not table.empty:
+            table = filters(table, villager_id, allergenes)
 
         # Un autre produit n'apparaît qu'une fois, même s'il existe en plusieurs tailles
         top = table.drop_duplicates("cle").head(k)

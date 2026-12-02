@@ -7,11 +7,19 @@ au chargement du module. Il n'importe ni api.py ni habitual.py,
 pour éviter les imports circulaires.
 
 Utilisation : filters(table, villager_id) renvoie la table sans les produits à risque.
+
+Ce que le villageois a déclaré vient, dans l'ordre :
+1. du profil reçu par l'API (PUT /villagers/{id}) ;
+2. du CSV des utilisateurs (sauf s'il a été effacé) ;
+3. sinon de ce que le site passe dans la requête (villageois sans consentement).
 """
 
-import pandas as pd
 import os
+
+import pandas as pd
+
 from paths import DATA_DIR
+from src.events import store
 
 # Les allergènes sont écrits "cacahuète | lait" : on coupe sur ce caractère
 SEPARATEUR = "|"
@@ -46,47 +54,101 @@ def update_data() -> None:
     allergenes_par_produit = catalog.assign(id=catalog["id"].astype(str)).set_index("id")["allergens"]
     
 
-def decouper_allergenes(texte):
-   
-    # Case vide (NaN) : aucun allergène connu
+def nettoyer(valeurs) -> list[str]:
+    # Enlève les espaces, met en minuscules, ignore les valeurs vides
+    return [v.strip().lower() for v in valeurs if v and v.strip()]
+
+
+def decouper_liste(texte) -> list[str]:
+    # "a|b" -> ["a", "b"] ; case vide (NaN) -> []. La casse est gardée (catégories).
     if pd.isna(texte):
         return []
-    # Coupe sur "|", enlève les espaces, met en minuscules, ignore les morceaux vides
-    return [a.strip().lower() for a in str(texte).split(SEPARATEUR) if a.strip() != ""]
+    return [m.strip() for m in str(texte).split(SEPARATEUR) if m.strip()]
 
 
-def filters(table, villager_id):
-    update_data()
-
-    # Pas d'identifiant (île entière) : pas de préférences à appliquer
-    if villager_id is None:
-        return table
-
-    # Lignes de ce villageois ; str() des deux côtés évite les soucis texte/nombre
+def ligne_csv(villager_id):
+    # Ligne de ce villageois dans le CSV des utilisateurs, ou None s'il n'y est pas.
+    # str() des deux côtés évite les soucis texte/nombre.
     lignes = preferences[preferences["user_id"].astype(str) == str(villager_id)]
+    return None if lignes.empty else lignes.iloc[0]
 
-    # Villageois inconnu : rien n'a été déclaré
-    if lignes.empty:
+
+def declare(villager_id, champ_profil: str, colonne_csv: str, requete) -> list[str]:
+    """Ce que ce villageois a déclaré (allergènes, régimes...), selon l'ordre du docstring."""
+    update_data()
+    if villager_id is not None:
+        vid = str(villager_id)
+
+        # 1. Profil reçu de l'API
+        if vid in store.profils:
+            return nettoyer(getattr(store.profils[vid], champ_profil))
+
+        # 2. CSV : une ligne présente fait foi, même si la case est vide.
+        #    Un villageois effacé n'a plus de CSV : on ne se sert plus de ses données.
+        ligne = None if vid in store.effaces else ligne_csv(vid)
+        if ligne is not None:
+            return nettoyer(decouper_liste(ligne[colonne_csv]))
+
+    # 3. Villageois inconnu, effacé ou absent : seule la requête compte
+    return nettoyer(requete or [])
+
+
+def allergenes_declares(villager_id, requete=None) -> list[str]:
+    return declare(villager_id, "allergens", "declared_allergens", requete)
+
+
+def regimes_declares(villager_id, requete=None) -> list[str]:
+    return declare(villager_id, "diets", "declared_diets", requete)
+
+
+# Régime déclaré -> labels acceptés dans le catalogue ("vegan" convient aussi à "vegetarian")
+REGIMES = {
+    "vegan": {"vegan"},
+    "vegetarian": {"vegan", "vegetarian"},
+    "gluten_free": {"gluten_free"},
+}
+
+
+def respecte_regimes(category, labels, regimes: list[str]) -> bool:
+    # Le régime ne s'applique qu'à l'alimentaire (les autres produits n'ont pas de label de régime)
+    if category != "Food":
+        return True
+    ensemble = set(decouper_liste(labels))
+    # Chaque régime déclaré doit être couvert par au moins un label du produit
+    return all(ensemble & REGIMES.get(r, set()) for r in regimes)
+
+
+def filtrer_regimes(table, regimes: list[str]):
+    """Garde les produits compatibles avec les régimes. La table doit avoir category et labels."""
+    if not regimes or "labels" not in table.columns:
         return table
+    compatibles = [respecte_regimes(r.category, r.labels, regimes) for r in table.itertuples()]
+    return table[compatibles]
 
-    # Ses allergènes déclarés, sous forme de liste
-    declares = decouper_allergenes(lignes["declared_allergens"].iloc[0])
+
+def est_a_risque(product_id, declares: list[str]) -> bool:
+    """Vrai si le produit doit être retiré pour ces allergènes déclarés."""
+    # Produit absent du catalogue : par précaution, on le retire
+    if str(product_id) not in allergenes_par_produit.index:
+        return True
+    allergenes = nettoyer(decouper_liste(allergenes_par_produit.loc[str(product_id)]))
+    # Allergènes inconnus (case vide) : on ne considère jamais le produit comme sûr
+    if not allergenes:
+        return True
+    return any(a in declares for a in allergenes)
+
+
+def filters(table, villager_id, allergenes=None):
+    """Retire les produits à risque.
+
+    allergenes : liste passée dans la requête, utilisée seulement quand le villageois
+    n'a rien déclaré chez nous (consentement à la personnalisation refusé).
+    """
+    declares = allergenes_declares(villager_id, allergenes)
 
     # Rien déclaré : rien à filtrer
     if not declares:
         return table
 
-    def doit_etre_retire(product_id):
-        # Produit absent du catalogue : par précaution, on le retire
-        if str(product_id) not in allergenes_par_produit.index:
-            return True
-        allergenes = decouper_allergenes(allergenes_par_produit.loc[str(product_id)])
-        # Allergènes inconnus : on ne considère jamais le produit comme sûr
-        if not allergenes:
-            return True
-        # Retiré si au moins un de ses allergènes est dans ceux déclarés
-        return any(a in declares for a in allergenes)
-
-    # Une valeur vrai ou faux par ligne, puis ~ inverse pour garder les produits sûrs
-    a_retirer = table["product_id"].apply(doit_etre_retire)
+    a_retirer = table["product_id"].apply(lambda pid: est_a_risque(pid, declares))
     return table[~a_retirer]

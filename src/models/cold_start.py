@@ -10,30 +10,17 @@ le villageois a déclaré à l'inscription :
 
 import pandas as pd
 
-from src.filters import filters
+from src.events import store
+from src.filters import decouper_liste, filters, filtrer_regimes, regimes_declares
 from src.interface import Suggestion
 
-# En dessous de ce nombre de commandes, le villageois est traité en cold start
-SEUIL_COMMANDES = 3
+# En dessous de ce nombre de commandes, le villageois est traité en cold start.
+# Courbe « historique masqué » (scripts/evaluer_modeles.py) : dès 1 commande, l'hybride
+# fait mieux (NDCG@10 0,65 contre 0,19), donc un seul achat suffit.
+SEUIL_COMMANDES = 1
 
 # Multiplicateur de score pour les produits d'une catégorie préférée
 BONUS_CATEGORIE = 3.0
-
-SEPARATEUR = "|"
-
-# Régime déclaré -> labels acceptés dans le catalogue ("vegan" convient aussi à "vegetarian")
-REGIMES = {
-    "vegan": {"vegan"},
-    "vegetarian": {"vegan", "vegetarian"},
-    "gluten_free": {"gluten_free"},
-}
-
-
-def couper(texte) -> list[str]:
-    # "a|b" -> ["a", "b"] ; case vide -> []
-    if pd.isna(texte):
-        return []
-    return [m.strip() for m in str(texte).split(SEPARATEUR) if m.strip()]
 
 
 class Model:
@@ -46,6 +33,7 @@ class Model:
 
     def fit(self, history: pd.DataFrame, catalog: pd.DataFrame,
             preferences: pd.DataFrame | None = None) -> None:
+        # Classement de l'île, avec ce qu'il faut du catalogue pour les régimes et les catégories
         totals = history.groupby("product_id")["quantity"].sum().reset_index(name="total")
         infos = catalog[["id", "name", "subcategory", "labels", "category"]]
         self.ranking = (
@@ -60,71 +48,65 @@ class Model:
             preferences = pd.DataFrame(columns=["user_id"])
         self.preferences = preferences.assign(user_id=preferences["user_id"].astype(str))
 
+        # Nombre de commandes par villageois (par date si le fichier n'a pas d'order_id)
+        colonne_commande = "order_id" if "order_id" in history.columns else "order_date"
         self.nb_commandes = (
             history.assign(user_id=history["user_id"].astype(str))
-            .groupby("user_id")["order_id"].nunique().to_dict()
-            if "order_id" in history.columns
-            else history.assign(user_id=history["user_id"].astype(str))
-            .groupby("user_id")["order_date"].nunique().to_dict()
+            .groupby("user_id")[colonne_commande].nunique()
+            .to_dict()
         )
 
     def est_nouveau(self, villager_id: str | None) -> bool:
         """Vrai si le villageois a trop peu de commandes pour un modèle personnalisé."""
-        if villager_id is None:
+        # Effacé : la reco ne se sert plus de son historique
+        if villager_id is None or str(villager_id) in store.effaces:
             return True
         return self.nb_commandes.get(str(villager_id), 0) < SEUIL_COMMANDES
 
-    def _declarations(self, villager_id) -> tuple[list[str], list[str]]:
-        # Régimes et catégories préférées déclarés par ce villageois
-        if villager_id is None or self.preferences.empty:
-            return [], []
+    def _categories_preferees(self, villager_id) -> list[str]:
+        # Profil reçu de l'API en priorité, sinon CSV ; rien pour un villageois effacé
+        if villager_id is None or str(villager_id) in store.effaces:
+            return []
+        profil = store.profils.get(str(villager_id))
+        if profil is not None:
+            return list(profil.favoriteCategories)
+
         lignes = self.preferences[self.preferences["user_id"] == str(villager_id)]
         if lignes.empty:
-            return [], []
-        ligne = lignes.iloc[0]
-        return (
-            couper(ligne.get("declared_diets")),
-            couper(ligne.get("favorite_categories")),
-        )
-
-    @staticmethod
-    def _respecte_regime(row, regimes: list[str]) -> bool:
-        # Le régime ne s'applique qu'à l'alimentaire (les autres produits n'ont pas de label de régime)
-        if row.category != "Food":
-            return True
-        labels = set(couper(row.labels))
-        return all(labels & REGIMES.get(r, set()) for r in regimes)
+            return []
+        return decouper_liste(lignes.iloc[0].get("favorite_categories"))
 
     def recommend(self, villager_id: str | None, k: int = 10,
                   context: dict | None = None) -> list[Suggestion]:
-        regimes, favorites = self._declarations(villager_id)
-
-        table = self.ranking.copy()
-        if table.empty:
+        context = context or {}
+        if self.ranking.empty:
             return []
 
-        if regimes:
-            garde = [self._respecte_regime(r, regimes) for r in table.itertuples()]
-            table = table[garde]
+        # 1. Régime : on retire ce qui ne convient pas
+        table = filtrer_regimes(self.ranking, regimes_declares(villager_id, context.get("diets")))
 
-        # Score = quantité achetée sur l'île, multipliée pour les catégories préférées
-        table["preferee"] = table["subcategory"].isin(favorites)
+        # 2. Score = quantité achetée sur l'île, multipliée pour les catégories préférées
+        table = table.assign(
+            preferee=table["subcategory"].isin(self._categories_preferees(villager_id))
+        )
         table["score"] = table["total"] * table["preferee"].map({True: BONUS_CATEGORIE, False: 1.0})
         table = table.sort_values("score", ascending=False)
 
-        # Filtre allergènes avant de couper à k (context={"sans_filtre": True} pour l'évaluation)
-        if villager_id is not None and not (context or {}).get("sans_filtre"):
-            table = filters(table, villager_id)
+        # 3. Allergènes, avant de couper à k (sans_filtre : pour l'évaluation seulement)
+        if not context.get("sans_filtre"):
+            table = filters(table, villager_id, context.get("allergens"))
 
-        suggestions = []
-        for row in table.head(k).itertuples():
-            if row.preferee:
-                raison = f"Nouveau sur l'île : populaire dans vos catégories préférées ({row.subcategory}) : {row.name}"
-            else:
-                raison = f"Nouveau sur l'île : parmi les plus achetés : {row.name}"
-            suggestions.append({
-                "product_id": row.product_id,
-                "score": round(float(row.score), 2),
-                "reason": raison,
-            })
-        return suggestions
+        return [self._suggestion(row) for row in table.head(k).itertuples()]
+
+    @staticmethod
+    def _suggestion(row) -> Suggestion:
+        if row.preferee:
+            raison = (f"Nouveau sur l'île : populaire dans vos catégories préférées "
+                      f"({row.subcategory}) : {row.name}")
+        else:
+            raison = f"Nouveau sur l'île : parmi les plus achetés : {row.name}"
+        return {
+            "product_id": row.product_id,
+            "score": round(float(row.score), 2),
+            "reason": raison,
+        }

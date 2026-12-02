@@ -4,11 +4,11 @@ Aucun apprentissage : fit compte les achats, recommend lit le classement.
 """
 
 import pandas as pd
-from src.filters import filters
 
+from src.filters import filters, filtrer_regimes, regimes_declares
 from src.interface import Suggestion
 
-    
+
 class Model:
     name = "popular"
 
@@ -25,24 +25,29 @@ class Model:
         )
 
         # 2. Ajouter le nom du produit (merge avec le catalogue)
+        # labels et category (si présents) servent au filtre de régime
+        colonnes = [c for c in ["id", "name", "labels", "category"] if c in catalog.columns]
         self.ranking = totals.merge(
-            catalog[["id", "name"]],
+            catalog[colonnes],
             left_on="product_id",
             right_on="id",
             how="left",
         )
 
-    def recommend(self, villager_id: str, k: int = 10,
+    def recommend(self, villager_id: str | None, k: int = 10,
                   context: dict | None = None) -> list[Suggestion]:
-        # Même liste pour tout le monde : villager_id n'est pas utilisé.
-        top = self.ranking.head(k)
-        if villager_id is not None:
-            top = filters(top , villager_id)
+        # Même classement pour tout le monde, mais les allergènes et régimes déclarés
+        # (par le villageois, ou passés dans context) sont retirés avant de couper à k.
+        context = context or {}
+        top = filters(self.ranking, villager_id, context.get("allergens"))
+
+        top = filtrer_regimes(top, regimes_declares(villager_id, context.get("diets")))
+
         return [
             {
                 "product_id": row.product_id,
                 "score": int(row.total),
-                "reason": f"Parmi les plus achetés sur l'île : {row['name']}",
+                "reason": f"Parmi les plus achetés sur l'île : {row.name}",
             }
-            for _, row in top.iterrows()
+            for row in top.head(k).itertuples()
         ]

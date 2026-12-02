@@ -8,7 +8,7 @@ from src.models.cold_start import Model
 @pytest.fixture(autouse=True)
 def sans_filtre(monkeypatch):
     # Les tests ne dépendent pas des CSV : le filtre allergènes ne retire rien
-    monkeypatch.setattr(cold_start, "filters", lambda table, villager_id: table)
+    monkeypatch.setattr(cold_start, "filters", lambda table, villager_id, allergenes=None: table)
 
 
 def modele(preferences=None):
@@ -46,9 +46,8 @@ def test_categorie_preferee_passe_devant():
 
 
 def test_regime_vegan_retire_les_produits_sans_label():
-    prefs = pd.DataFrame({"user_id": ["9"], "declared_diets": ["vegan"],
-                          "favorite_categories": [None]})
-    ids = [s["product_id"] for s in modele(prefs).recommend("9", k=3)]
+    # Régime passé dans la requête (villageois sans profil chez nous)
+    ids = [s["product_id"] for s in modele().recommend(None, k=3, context={"diets": ["vegan"]})]
     assert "A" not in ids
 
 
@@ -56,4 +55,4 @@ def test_seuil_de_cold_start():
     m = modele()
     assert m.est_nouveau("inconnu")
     assert m.est_nouveau(None)
-    assert m.est_nouveau("1")  # 2 commandes < seuil
+    assert not m.est_nouveau("1")  # a déjà commandé

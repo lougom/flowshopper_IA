@@ -1,7 +1,8 @@
 import pandas as pd
 
-from src.interface import Suggestion
 from src.filters import filters
+from src.interface import Suggestion
+
 
 class Model:
     name = "habitual"
@@ -50,10 +51,10 @@ class Model:
             total = self.dates_per_user.get(vid, 0)
             
 
-        top = table.sort_values("dates", ascending=False).head(k)
-        if villager_id is not None:
-            top = filters(top , villager_id)
-            
+        top = table.sort_values("dates", ascending=False)
+        # Filtre allergènes avant de couper à k, pour que la liste reste pleine
+        top = filters(top, villager_id, (context or {}).get("allergens")).head(k)
+
         suggestions = []
         for _, row in top.iterrows():
             if total is None:
