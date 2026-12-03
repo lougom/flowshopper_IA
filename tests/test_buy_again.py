@@ -8,7 +8,7 @@ from src.models.buy_again import Model, jeu_de_donnees, preparer
 @pytest.fixture(autouse=True)
 def sans_filtre(monkeypatch):
     # Les tests ne dépendent pas des CSV : le filtre allergènes ne retire rien
-    monkeypatch.setattr(buy_again, "filters", lambda table, villager_id: table)
+    monkeypatch.setattr(buy_again, "filters", lambda table, villager_id, allergenes=None: table)
 
 
 def donnees():

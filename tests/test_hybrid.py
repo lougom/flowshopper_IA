@@ -8,7 +8,7 @@ from src.models.hybrid import Model
 @pytest.fixture(autouse=True)
 def sans_filtre(monkeypatch):
     # Les tests ne dépendent pas des CSV : le filtre allergènes ne retire rien
-    monkeypatch.setattr(hybrid, "filters", lambda table, villager_id: table)
+    monkeypatch.setattr(hybrid, "filters", lambda table, villager_id, allergenes=None: table)
 
 
 def donnees():

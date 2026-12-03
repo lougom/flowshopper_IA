@@ -246,7 +246,7 @@ class Model:
             return []
 
         # Filtre allergènes avant de couper à k, pour garder une liste pleine
-        top = filters(table, villager_id).head(k)
+        top = filters(table, villager_id, (context or {}).get("allergens")).head(k)
 
         return [
             {

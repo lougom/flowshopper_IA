@@ -12,6 +12,8 @@ Ce que le villageois a déclaré vient, dans l'ordre :
 1. du profil reçu par l'API (PUT /villagers/{id}) ;
 2. du CSV des utilisateurs (sauf s'il a été effacé) ;
 3. sinon de ce que le site passe dans la requête (villageois sans consentement).
+Exception pour les allergènes : ceux de la requête s'ajoutent toujours à ceux du
+profil ou du CSV. La requête peut ajouter une restriction, jamais en enlever.
 """
 
 import os
@@ -94,7 +96,9 @@ def declare(villager_id, champ_profil: str, colonne_csv: str, requete) -> list[s
 
 
 def allergenes_declares(villager_id, requete=None) -> list[str]:
-    return declare(villager_id, "allergens", "declared_allergens", requete)
+    # Profil ou CSV, plus la requête : une case vide chez nous n'annule pas la requête
+    connus = declare(villager_id, "allergens", "declared_allergens", None)
+    return sorted(set(connus) | set(nettoyer(requete or [])))
 
 
 def regimes_declares(villager_id, requete=None) -> list[str]:
@@ -141,8 +145,8 @@ def est_a_risque(product_id, declares: list[str]) -> bool:
 def filters(table, villager_id, allergenes=None):
     """Retire les produits à risque.
 
-    allergenes : liste passée dans la requête, utilisée seulement quand le villageois
-    n'a rien déclaré chez nous (consentement à la personnalisation refusé).
+    allergenes : liste passée dans la requête, ajoutée à ce que le villageois a déjà
+    déclaré chez nous.
     """
     declares = allergenes_declares(villager_id, allergenes)
 

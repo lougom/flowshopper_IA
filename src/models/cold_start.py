@@ -16,7 +16,7 @@ from src.interface import Suggestion
 
 # En dessous de ce nombre de commandes, le villageois est traité en cold start.
 # Courbe « historique masqué » (scripts/evaluer_modeles.py) : dès 1 commande, l'hybride
-# fait mieux (NDCG@10 0,65 contre 0,19), donc un seul achat suffit.
+# fait mieux (NDCG@10 0,63 contre 0,19), donc un seul achat suffit.
 SEUIL_COMMANDES = 1
 
 # Multiplicateur de score pour les produits d'une catégorie préférée

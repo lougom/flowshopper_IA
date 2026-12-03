@@ -156,8 +156,7 @@ class Model:
             return []
 
         # Filtre allergènes avant de couper à k
-        if villager_id is not None:
-            table = filters(table, villager_id)
+        table = filters(table, villager_id, (context or {}).get("allergens"))
 
         return [
             {

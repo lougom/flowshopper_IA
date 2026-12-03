@@ -3,15 +3,17 @@
 Découpage temporel : les modèles ne voient que les commandes d'avant la coupure,
 et on regarde la première commande de chaque villageois après la coupure.
 
-Il trace aussi la courbe « historique masqué » : on ne garde que les N dernières
-commandes de chaque villageois avant la coupure, et on regarde comment la qualité
-évolue (resultats/courbe_historique.png et .csv).
+Il trace aussi la courbe « historique masqué » : on simule de nouveaux villageois en ne
+gardant que leurs N dernières commandes avant la coupure, les autres villageois gardant
+tout leur historique, et on regarde comment la qualité évolue
+(resultats/courbe_historique.png et .csv).
 
 Lancement, depuis la racine du repo :
     uv run python -m scripts.evaluer_modeles
 """
 
 import itertools
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -42,7 +44,9 @@ K = 10
 
 # Nombres de commandes gardées par villageois pour la courbe (None = tout l'historique)
 HISTORIQUES = [0, 1, 2, 3, 5, 8, 12, 20, None]
-SORTIE = DATA_DIR.parent / "resultats"
+# Les villageois testés sont répartis en groupes, chacun joue à son tour les « nouveaux »
+GROUPES = 5
+SORTIE = Path(__file__).resolve().parents[1] / "resultats"
 
 
 def paniers_suivants(history: pd.DataFrame, debut, fin) -> dict:
@@ -196,51 +200,61 @@ def evaluer_hybride(history, catalog, debut_test, fin) -> None:
     print(pd.DataFrame(lignes).T.round(4).to_string())
 
 
-def masquer(passe: pd.DataFrame, n) -> pd.DataFrame:
-    # Ne garde que les n dernières commandes de chaque villageois (n = 0 : aucune)
+def masquer(passe: pd.DataFrame, nouveaux: set, n) -> pd.DataFrame:
+    # Pour les « nouveaux » seulement, ne garde que leurs n dernières commandes (n = 0 : aucune).
+    # Les autres villageois gardent tout leur historique.
     if n is None:
         return passe
     rang = passe.groupby("user_id")["order_date"].rank(method="dense", ascending=False)
-    return passe[rang <= n]
+    return passe[~passe["user_id"].isin(nouveaux) | (rang <= n)]
+
+
+def listes_courbe(visible, catalog, preferences, users: list) -> dict:
+    """Entraîne les trois approches sur l'historique visible et classe pour ces villageois."""
+    hybrid, popular, cold = Hybrid(), Popular(), ColdStart()
+    hybrid.fit(visible, catalog)
+    popular.fit(visible, catalog)
+    cold.fit(visible, catalog, preferences)
+
+    ile = [s["product_id"] for s in popular.recommend(villager_id=None, k=K)]
+    return {
+        "populaire": {uid: ile for uid in users},
+        "cold start (préférences)": {
+            uid: [s["product_id"] for s in cold.recommend(uid, k=K, context={"sans_filtre": True})]
+            for uid in users
+        },
+        "hybride": listes_depuis(
+            sum(hybrid.poids[nom] * m for nom, m in matrices(hybrid, users).items()),
+            users, hybrid.produits,
+        ),
+    }
 
 
 def evaluer_courbe(history, catalog, debut_test, fin) -> pd.DataFrame:
-    """Qualité en fonction du nombre de commandes visibles par villageois."""
+    """Qualité en fonction du nombre de commandes visibles d'un nouveau villageois."""
     passe = history[history["order_date"] < debut_test]
     preferences = pd.read_csv(DATA_DIR / "flowshopper_users.csv").rename(columns=str.strip)
 
     # Mêmes villageois pour tous les points : ceux qui avaient déjà commandé avant la coupure
     paniers = paniers_suivants(history, debut_test, fin)
     paniers = {uid: p for uid, p in paniers.items() if uid in set(passe["user_id"])}
-    users = list(paniers)
+    users = sorted(paniers)
+    # Tirage fixe, pour obtenir la même courbe à chaque lancement
+    melange = np.random.default_rng(0).permutation(users)
+    groupes = [list(g) for g in np.array_split(melange, GROUPES)]
 
     lignes = []
     for n in HISTORIQUES:
-        visible = masquer(passe, n)
-        hybrid, popular, cold = Hybrid(), Popular(), ColdStart()
-        # Sans aucune commande visible, les modèles n'apprennent que sur l'île : on garde
-        # une ligne bidon pour que fit ne plante pas, retirée juste après
-        hybrid.fit(visible if len(visible) else passe.head(1), catalog)
-        popular.fit(visible if len(visible) else passe.head(1), catalog)
-        cold.fit(visible if len(visible) else passe.head(1), catalog, preferences)
-        if len(visible) == 0:
-            hybrid.users = {}  # aucun villageois connu : seule la popularité reste
+        # Sans masquage, un seul entraînement suffit pour tout le monde
+        listes = {}
+        for nouveaux in [users] if n is None else groupes:
+            visible = masquer(passe, set(nouveaux), n)
+            for nom, par_user in listes_courbe(visible, catalog, preferences, nouveaux).items():
+                listes.setdefault(nom, {}).update(par_user)
 
-        ile = [s["product_id"] for s in popular.recommend(villager_id=None, k=K)]
-        approches = {
-            "populaire": {uid: ile for uid in users},
-            "cold start (préférences)": {
-                uid: [s["product_id"] for s in cold.recommend(uid, k=K, context={"sans_filtre": True})]
-                for uid in users
-            },
-            "hybride": listes_depuis(
-                sum(hybrid.poids[nom] * m for nom, m in matrices(hybrid, users).items()),
-                users, hybrid.produits,
-            ),
-        }
-        for nom, listes in approches.items():
+        for nom, par_user in listes.items():
             lignes.append({"commandes_visibles": -1 if n is None else n, "approche": nom,
-                           **mesurer(listes, paniers)})
+                           **mesurer(par_user, paniers)})
 
     courbe = pd.DataFrame(lignes)
     print(f"\n=== Courbe « historique masqué » ({len(users)} villageois) ===")
@@ -268,7 +282,7 @@ def tracer_courbe(courbe: pd.DataFrame) -> None:
             ax.plot(range(len(groupe)), groupe[metrique], marker="o", label=nom)
         ax.set_title(metrique)
         ax.set_xticks(range(len(etiquettes)), etiquettes)
-        ax.set_xlabel("commandes visibles par villageois")
+        ax.set_xlabel("commandes visibles du nouveau villageois")
         ax.grid(alpha=0.3)
     axes[0].legend()
     fig.tight_layout()

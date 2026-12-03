@@ -99,10 +99,12 @@ def reco_usual(villager_id: str, k: int = Query(10, ge=1, le=50),
                     villager_id, k)
 
 @app.get("/reco/buy-again")
-def reco_buy_again(villager_id: str, k: int = Query(10, ge=1, le=50)):
+def reco_buy_again(villager_id: str, k: int = Query(10, ge=1, le=50),
+                   allergens: str | None = None):
     if villager_id in store.effaces:
         return []
-    return suggerer("buy-again", lambda n: buy_again.recommend(villager_id, k=n),
+    context = {"allergens": liste(allergens)}
+    return suggerer("buy-again", lambda n: buy_again.recommend(villager_id, k=n, context=context),
                     villager_id, k)
 
 @app.get("/reco/similar")
@@ -128,7 +130,7 @@ def reco_for_you(villager_id: str, k: int = Query(10, ge=1, le=50),
         # Historique trop court, ou villageois effacé : on répond avec le cold start
         if cold_start.est_nouveau(villager_id):
             return cold_start.recommend(villager_id, k=n, context=context)
-        return hybrid.recommend(villager_id, k=n)
+        return hybrid.recommend(villager_id, k=n, context=context)
 
     return suggerer("for-you", appel, villager_id, k)
 
