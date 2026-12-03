@@ -48,3 +48,29 @@ Pas de métrique hors ligne : le catalogue ne dit pas quels produits sont « sim
 - Même catégorie uniquement. Les prix ne sont comparés que sur la même base (kilo, litre ou pièce).
 - Sur les 896 produits (10 suggestions chacun) : aucune autre taille du produit demandé, aucun doublon de taille.
 - Vérifié à la main : lait entier, spaghetti, shampoing, couches taille 3, eau plate, pain sans gluten, baguette.
+
+## Cold start
+
+Nouveaux villageois simulés par historique masqué. Les 870 villageois testés sont répartis en 5 groupes (tirage fixe). À tour de rôle, un groupe joue les nouveaux : on ne garde que leurs N dernières commandes avant le 11/10/2026, les autres villageois gardant tout leur historique. Classements sans filtre allergènes ; le cold start applique les régimes et les catégories préférées déclarés.
+
+NDCG@10 selon le nombre de commandes visibles :
+
+| Commandes visibles | Populaire (baseline) | Cold start (préférences) | Hybride |
+|---|---|---|---|
+| 0 | 0,164 | **0,186** | 0,152 |
+| 1 | 0,164 | 0,186 | **0,633** |
+| 2 | 0,164 | 0,186 | **0,748** |
+| 3 | 0,164 | 0,186 | **0,784** |
+| 5 | 0,164 | 0,187 | **0,804** |
+| 8 | 0,164 | 0,187 | **0,810** |
+| 12 | 0,165 | 0,187 | **0,811** |
+| 20 | 0,165 | 0,188 | **0,810** |
+| Tout | 0,165 | 0,188 | **0,810** |
+
+![Courbe historique masqué](resultats/courbe_historique.png)
+
+Precision@10 et Recall@10 : [resultats/courbe_historique.csv](resultats/courbe_historique.csv).
+
+- Sans aucune commande, les préférences déclarées font mieux que la popularité seule (0,186 contre 0,164), et mieux que l'hybride (0,152).
+- Dès la première commande, l'hybride passe nettement devant (0,633 contre 0,186) : le seuil du cold start est donc fixé à 1 commande.
+- La qualité de l'hybride plafonne vers 5 à 8 commandes.
