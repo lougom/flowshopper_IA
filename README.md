@@ -107,7 +107,7 @@ uv run python -m scripts.evaluer_modeles
 
 Les modèles ne voient que les commandes d'avant une date de coupure, et on compare leurs suggestions à la première commande qui suit. Le script calcule Precision@10, Recall@10 et NDCG@10, puis trace la courbe « historique masqué » : on ne garde que les N dernières commandes de chaque villageois pour voir comment la qualité évolue.
 
-La courbe est écrite dans `resultats/courbe_historique.png` et `.csv`, à côté du dossier `data/`. Compte environ 4 minutes.
+La courbe est écrite dans `resultats/courbe_historique.png` et `.csv`, dans ce dépôt. Compte environ 4 minutes.
 
 ## Commits
 
