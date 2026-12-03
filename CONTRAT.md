@@ -18,7 +18,7 @@ Toutes les routes de suggestion renvoient une liste de cette forme :
 
 ## Règles
 
-- **Allergènes** : aucune suggestion ne contient un produit portant un allergène déclaré. Un produit aux allergènes inconnus (case vide) est retiré dès que le villageois a déclaré au moins un allergène. Si rien n'est déclaré, rien n'est retiré. Sans `villager_id`, aucun filtre n'est appliqué.
+- **Allergènes** : aucune suggestion ne contient un produit portant un allergène déclaré. Un produit aux allergènes inconnus (case vide) est retiré dès que le villageois a déclaré au moins un allergène. Si rien n'est déclaré, rien n'est retiré. Les allergènes passés dans la requête s'ajoutent à ceux du profil ou du CSV, avec ou sans `villager_id`.
 - **Filtre avant coupe** : le filtre s'applique avant de couper à `k`, pour que la liste reste pleine.
 - **`k`** : entier de 1 à 50, défaut 10. Hors de cette plage : `422`.
 - **Panne** : si le modèle est indisponible, réponse `503`.
@@ -137,7 +137,7 @@ Réponse `200` (nouveau villageois, cold start, exemple proposé) :
 ]
 ```
 
-Statut : fait. Seuil du cold start : moins d'**1 commande** (la courbe « historique masqué » montre que l'hybride bat déjà le cold start dès la première, NDCG@10 0,65 contre 0,19). Un villageois effacé est traité comme nouveau.
+Statut : fait. Seuil du cold start : moins d'**1 commande** (la courbe « historique masqué » montre que l'hybride bat déjà le cold start dès la première, NDCG@10 0,63 contre 0,19). Un villageois effacé est traité comme nouveau.
 
 ---
 
@@ -153,7 +153,7 @@ Statut : fait.
 
 ## Allergènes et régimes sans profil chez nous
 
-Les routes `popular`, `usual`, `similar`, `for-you` et `cold-start` acceptent `allergens` et `diets` (listes séparées par des virgules, ex. `allergens=milk,nuts`). Le site les passe pour un villageois sans consentement à la personnalisation (contrat, section 6). Ils ne sont pas stockés. Un profil reçu par `PUT /villagers/{id}` prime sur le CSV.
+Toutes les routes de suggestion acceptent `allergens` ; `popular`, `for-you` et `cold-start` acceptent aussi `diets` (listes séparées par des virgules, ex. `allergens=milk,nuts`). Le site les passe pour un villageois sans consentement à la personnalisation (contrat, section 6). Ils ne sont pas stockés. Un profil reçu par `PUT /villagers/{id}` prime sur le CSV. Les allergènes de la requête s'ajoutent dans tous les cas.
 
 ---
 
