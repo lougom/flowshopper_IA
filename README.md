@@ -32,6 +32,7 @@ L'API relit les CSV et réentraîne les modèles dès qu'un fichier change.
 | `GET /reco/similar` | Produits proches d'un produit donné |
 | `GET /reco/for-you` | Mélange personnalisé ; cold start pour un nouveau villageois |
 | `GET /reco/cold-start` | Populaires adaptés aux préférences déclarées |
+| `POST /reco/search-reorder` | Réordonne les résultats d'une recherche |
 | `POST /events` | Reçoit les événements du site |
 | `PUT /villagers/{id}` | Reçoit le profil d'un villageois |
 | `DELETE /villagers/{id}` | Efface un villageois (RGPD) |
@@ -81,6 +82,7 @@ main.py              lance l'API
 paths.py             trouve le dossier data/
 src/api/api.py       les routes
 src/events.py        événements, profils, stock en direct (en mémoire)
+mocks/               mock du site
 src/filters.py       allergènes et régimes
 src/interface.py     la forme commune des modèles
 src/models/          les modèles
@@ -88,7 +90,19 @@ scripts/             évaluation des modèles
 tests/               tests pytest
 ```
 
-Les événements, profils et ruptures sont gardés en mémoire (mock) : ils influencent les suggestions tout de suite, mais les modèles ne se réentraînent que sur les CSV.
+Les événements, profils et ruptures sont gardés en mémoire (mock, seuls les effacements sont écrits sur disque) : ils influencent les suggestions tout de suite, mais les modèles ne se réentraînent que sur les CSV.
+
+## Mock du site et Docker
+
+La reco lancée, on lui envoie un lot d'événements d'exemple (contrat, section 4) :
+
+```bash
+uv run python -m mocks.site_mock    # RECO_API_URL pour viser une autre adresse
+```
+
+Avec Docker, depuis la racine du monorepo : `docker compose up --build reco` (port 8001 sur la machine, `reco:8000` entre services).
+
+Chaque réponse de `/reco/*` porte un en-tête `X-Request-Id`. Les villageois effacés sont gardés dans `effaces.json` (variable `RECO_ERASED_FILE`), pour rester effacés après un redémarrage.
 
 ## Tests et qualité
 

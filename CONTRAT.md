@@ -196,6 +196,22 @@ Statut : fait, en mock (mémoire).
 
 ---
 
+## `POST /reco/search-reorder`
+
+Corps : `{ "villagerId": "V-0001", "query": "pain", "productIds": ["FS-0001", "FS-0003"] }` (100 produits au plus).
+
+Réponse `200` : liste au format commun, produits les plus achetés par le villageois d'abord. Les produits inconnus, à risque, en rupture ou ignorés sont retirés.
+
+Statut : fait. Format à valider avec l'équipe Web.
+
+---
+
+## `requestId`
+
+Chaque réponse de `/reco/*` porte l'en-tête `X-Request-Id` (UUID). Le corps reste la liste de la section 5. À valider avec l'équipe Web.
+
+---
+
 ## Erreurs communes
 
 | Code | Quand | Corps |
@@ -209,5 +225,6 @@ Statut : fait, en mock (mémoire).
 
 - Format de `PUT /products/{id}/availability` (issue #2).
 - Les événements `order_paid` ne réentraînent pas encore les modèles (CSV seulement).
-- Le `requestId` de la section 4 n'est pas renvoyé : la section 5 renvoie une simple liste.
+- Les schémas de `contract/schemas/` décrivent le format provisoire du mock (`{requestId, feature, items}`), différent de la section 5 : à trancher avant de poser le tag.
+- Seuls les effacements survivent à un redémarrage ; événements, profils et ruptures sont en mémoire.
 - Entrée `DECISIONS.md` pour la règle des allergènes inconnus.
