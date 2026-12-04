@@ -11,7 +11,7 @@ import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import AliasChoices, BaseModel, Field, ValidationError
 
 # Fichier où l'on garde la liste des villageois effacés (RGPD)
 FICHIER_EFFACES = Path(os.environ.get("RECO_ERASED_FILE", "effaces.json"))
@@ -78,9 +78,11 @@ class Profil(BaseModel):
 
 
 class Recherche(BaseModel):
-    villagerId: str | None = None
+    # Le site envoie du snake_case (contrat, section 5) ; l'ancienne écriture reste acceptée
+    villagerId: str | None = Field(None, validation_alias=AliasChoices("villager_id", "villagerId"))
     query: str = Field(min_length=1)
-    productIds: list[str] = Field(max_length=100)
+    productIds: list[str] = Field(
+        max_length=100, validation_alias=AliasChoices("product_ids", "productIds"))
 
 
 class Disponibilite(BaseModel):
