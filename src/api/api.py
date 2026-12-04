@@ -1,18 +1,32 @@
 import os
+from uuid import uuid4
 
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Query, Response
 
 from paths import DATA_DIR
-from src.events import Disponibilite, Lot, Profil, recevoir, store
+from src.events import Disponibilite, Lot, Profil, Recherche, recevoir, store
 from src.models.buy_again import Model as BuyAgainModel
 from src.models.cold_start import Model as ColdStartModel
 from src.models.habitual import Model as HabitualModel
 from src.models.hybrid import Model as HybridModel
 from src.models.popular import Model as PopularModel
+from src.models.search import reordonner
 from src.models.similar import Model as SimilarModel
 
 app = FastAPI()
+
+
+@app.middleware("http")
+async def ajouter_request_id(request, call_next):
+    # Chaque réponse de suggestions reçoit un identifiant unique, que le site recopie dans ses
+    # événements. Il est dans un en-tête : le corps reste la liste de la section 5.
+    reponse = await call_next(request)
+    if request.url.path.startswith("/reco/"):
+        reponse.headers["X-Request-Id"] = str(uuid4())
+    return reponse
+
+
 # Modèles créés une seule fois, partagés par toutes les routes
 popular = PopularModel()
 habitual = HabitualModel()
@@ -78,7 +92,7 @@ def suggerer(route: str, appel, villager_id: str | None, k: int):
     try:
         update_data()
         exclus = store.exclusions(villager_id, route)
-        resultat = appel(50 if exclus else k)
+        resultat = appel(max(k, 50) if exclus else k)
     except Exception:  # noqa: BLE001 - toute panne du modèle devient un 503
         raise HTTPException(status_code=503, detail="Modèle indisponible")
     # On garde les produits non exclus, puis les k premiers
@@ -144,6 +158,20 @@ def reco_cold_start(villager_id: str | None = None, k: int = Query(10, ge=1, le=
     context = {"allergens": liste(allergens), "diets": liste(diets)}
     return suggerer("cold-start", lambda n: cold_start.recommend(villager_id, k=n, context=context),
                     villager_id, k)
+
+
+@app.post("/reco/search-reorder")
+def reco_search_reorder(recherche: Recherche, allergens: str | None = None):
+    villager_id = recherche.villagerId
+    produits = recherche.productIds
+
+    def appel(_):
+        # Un villageois effacé n'a plus d'historique : seul le classement de l'île compte
+        historique_de = None if villager_id in store.effaces else villager_id
+        return reordonner(produits, historique_de, habitual, popular, liste(allergens))
+
+    # k = nombre de produits reçus : on réordonne, on ne raccourcit pas
+    return suggerer("search-reorder", appel, villager_id, len(produits))
 
 
 # --- Ce que le site envoie à la reco (contrat, sections 4 et 6) ---
