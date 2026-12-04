@@ -67,6 +67,8 @@ def liste(texte: str | None) -> list[str] | None:
     return [m.strip() for m in texte.split(",") if m.strip()] if texte else None
 
 
+# « appel » est une fonction donnée par la route : appel(10) demande 10 produits au modèle.
+# Cela évite de recopier les mêmes vérifications dans chaque route.
 def suggerer(route: str, appel, villager_id: str | None, k: int):
     """Appelle le modèle, retire les produits en rupture ou ignorés, puis coupe à k.
 
@@ -79,6 +81,7 @@ def suggerer(route: str, appel, villager_id: str | None, k: int):
         resultat = appel(50 if exclus else k)
     except Exception:  # noqa: BLE001 - toute panne du modèle devient un 503
         raise HTTPException(status_code=503, detail="Modèle indisponible")
+    # On garde les produits non exclus, puis les k premiers
     return [s for s in resultat if s["product_id"] not in exclus][:k]
 
 
@@ -86,6 +89,7 @@ def suggerer(route: str, appel, villager_id: str | None, k: int):
 def reco_popular(k: int = Query(10, ge=1, le=50), villager_id: str | None = None,
                  allergens: str | None = None, diets: str | None = None):
     context = {"allergens": liste(allergens), "diets": liste(diets)}
+    # lambda n: ... = petite fonction sans nom, que suggerer appellera avec le nombre voulu
     return suggerer("popular", lambda n: popular.recommend(villager_id, k=n, context=context),
                     villager_id, k)
 

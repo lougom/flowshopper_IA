@@ -68,6 +68,8 @@ def construire_features(passe: pd.DataFrame, dates_ref: pd.Series) -> pd.DataFra
 
     villageois = commandes.groupby("user_id")["order_date"].agg(["size", "min", "max"])
     villageois["nb_commandes"] = villageois["size"]
+    # Délai moyen = durée entre la première et la dernière commande / nombre d'intervalles.
+    # clip(lower=1) évite de diviser par zéro quand il n'y a qu'une commande.
     villageois["delai_commandes"] = (
         (villageois["max"] - villageois["min"]).dt.days
         / (villageois["size"] - 1).clip(lower=1)
@@ -80,8 +82,10 @@ def construire_features(passe: pd.DataFrame, dates_ref: pd.Series) -> pd.DataFra
     # Achat fait pendant les 5 dernières commandes du villageois
     achats["recent"] = achats["rang"] > nb_commandes - 5
     # Nombre de jours depuis l'achat précédent du même produit
+    # diff() = différence avec la ligne précédente du même villageois et du même produit
     achats["ecart"] = achats.groupby(["user_id", "product_id"])["order_date"].diff().dt.days
 
+    # agg : on résume tous les achats d'un couple (villageois, produit) en une seule ligne
     table = achats.groupby(["user_id", "product_id"], as_index=False).agg(
         nb_achats=("order_date", "size"),
         premier=("order_date", "min"),
@@ -154,6 +158,7 @@ def prochaines_dates(history: pd.DataFrame, fin: pd.Timestamp) -> pd.Series:
 
 def choisir_seuil(cible, scores) -> float:
     # Seuil qui donne le meilleur F-beta
+    # On calcule la qualité pour tous les seuils possibles, puis on prend le meilleur
     precision, rappel, seuils = precision_recall_curve(cible, scores)
     denominateur = BETA**2 * precision + rappel
     f_beta = (1 + BETA**2) * precision * rappel / np.where(denominateur == 0, 1, denominateur)
@@ -196,6 +201,7 @@ class Model:
 
         # La fenêtre la plus récente sert de validation, les précédentes d'entraînement
         validation = jeu_de_donnees(history, fin - fenetre, fin)
+        # On recule dans le temps fenêtre par fenêtre pour fabriquer des exemples passés
         entrainement = [
             jeu_de_donnees(history, fin - (i + 1) * fenetre, fin - i * fenetre)
             for i in range(1, NB_FENETRES + 1)

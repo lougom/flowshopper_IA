@@ -120,6 +120,7 @@ class Store:
 
     def _oublier_evenements(self, villager_id: str) -> None:
         self.events = [e for e in self.events if e.villagerId != villager_id]
+        # On reconstruit le dictionnaire sans les clés (villageois, feature) de ce villageois
         self.ignores = {cle: p for cle, p in self.ignores.items() if cle[0] != villager_id}
 
     # --- Événements ---
@@ -138,6 +139,7 @@ class Store:
         if villager_id is not None:
             for feature, routes in FEATURE_ROUTES.items():
                 if route in routes:
+                    # |= ajoute les éléments d'un ensemble à un autre
                     exclus |= self.ignores.get((str(villager_id), feature), set())
         return exclus
 
@@ -201,6 +203,7 @@ def controler_produits(e: Evenement, produits: set[str]) -> str | None:
 def lire(brut) -> tuple[Evenement | None, str | None]:
     """Transforme un événement reçu en Evenement, ou donne la raison du rejet."""
     try:
+        # **brut transforme le dictionnaire reçu en arguments ; Pydantic vérifie les types
         e = Evenement(**brut)
     except (ValidationError, TypeError):
         # Un type absent du catalogue est signalé comme tel, même si le reste est cassé
@@ -219,6 +222,7 @@ def valider(brut, produits: set[str], villageois: set[str],
         return None, raison
 
     # Dans l'ordre : le premier contrôle qui échoue donne la raison renvoyée
+    # lambda : le contrôle n'est pas lancé tout de suite, seulement dans la boucle
     controles = (
         lambda: controler_forme(e),
         lambda: controler_consentement(e),

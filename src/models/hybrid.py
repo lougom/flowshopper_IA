@@ -67,6 +67,7 @@ class Model:
             .drop_duplicates()
             .sort_values(["user_id", "order_date"])
         )
+        # rang 0 = commande la plus récente, 1 = la précédente, etc. (poids 1, 0.9, 0.81...)
         rang = commandes.groupby("user_id").cumcount(ascending=False)
         commandes["poids"] = OUBLI ** rang
         total = commandes.groupby("user_id")["poids"].sum()
@@ -76,6 +77,8 @@ class Model:
         cols = achats["product_id"].map(colonnes).to_numpy()
         forme = (len(self.users), len(self.produits))
 
+        # Grand tableau : une ligne par villageois, une colonne par produit.
+        # np.add.at ajoute 1 dans la bonne case pour chaque achat, même répété.
         self.achats = np.zeros(forme)
         np.add.at(self.achats, (lignes, cols), 1)
         self.habitudes = np.zeros(forme)
@@ -87,10 +90,12 @@ class Model:
 
         # Collaboratif : deux produits sont proches s'ils ont les mêmes acheteurs.
         # Le log évite qu'un villageois très fidèle écrase les autres.
+        # .T retourne le tableau (produits en lignes) pour comparer les produits entre eux
         item_item = cosine_similarity(np.log1p(self.achats).T)
         np.fill_diagonal(item_item, 0)
         # Pour chaque produit, on ne garde que les voisins les plus proches
         if len(self.produits) > VOISINS:
+            # limite = pour chaque produit, le score de son 30e voisin ; en dessous on met 0
             limite = np.sort(item_item, axis=1)[:, -VOISINS]
             item_item = np.where(item_item >= limite[:, None], item_item, 0)
         self.voisins = item_item
@@ -115,6 +120,7 @@ class Model:
         profil = np.log1p(self.achats[i])
         return {
             "habitude": normaliser(self.habitudes[i]),
+            # @ = produit matriciel : un produit marque des points s'il est proche de ceux achetés
             "collaboratif": normaliser(self.voisins @ profil),
             "contenu": normaliser(self.contenu @ profil),
             "populaire": normaliser(self.populaire),
@@ -131,6 +137,7 @@ class Model:
         if principal in ("collaboratif", "contenu"):
             # Le produit déjà acheté qui explique le mieux cette suggestion
             matrice = self.voisins if principal == "collaboratif" else self.contenu
+            # argmax (ligne suivante) donne la position du plus grand lien
             liens = matrice[j] * np.log1p(self.achats[i])
             reference = self.noms[self.produits[int(np.argmax(liens))]]
             if principal == "collaboratif":

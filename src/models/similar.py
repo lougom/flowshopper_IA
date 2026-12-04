@@ -47,6 +47,7 @@ def similarite_nutrition(catalog: pd.DataFrame) -> np.ndarray:
     valeurs = catalog.reindex(columns=NUTRITION).astype(float)
     # Même échelle pour toutes les colonnes
     ecart_type = valeurs.std().replace(0, 1).fillna(1)
+    # (valeur - moyenne) / écart type : les calories ne pèsent pas plus que le sel
     normalisees = ((valeurs - valeurs.mean()) / ecart_type).to_numpy()
 
     resultat = np.zeros((len(catalog), len(catalog)))
@@ -56,6 +57,7 @@ def similarite_nutrition(catalog: pd.DataFrame) -> np.ndarray:
         communes = (~np.isnan(ecarts)).sum(axis=1)
         ecart_moyen = np.nansum(ecarts, axis=1) / np.maximum(communes, 1)
         # Aucune valeur commune (produit non alimentaire) : similarité nulle
+        # exp(-écart) : écart nul -> 1 (identiques), grand écart -> proche de 0
         resultat[i] = np.where(communes > 0, np.exp(-ecart_moyen), 0.0)
     return resultat
 
@@ -64,6 +66,7 @@ def similarite_prix(catalog: pd.DataFrame) -> np.ndarray:
     prix = catalog["unit_price_bells"].astype(float).to_numpy()
     base = catalog["unit_price_basis"].to_numpy()
     # Rapport entre le plus petit et le plus grand : 1 = même prix
+    # outer compare chaque prix avec tous les autres et donne un tableau carré
     rapport = np.minimum.outer(prix, prix) / np.maximum.outer(prix, prix)
     # On ne compare jamais un prix au kilo avec un prix à la pièce
     return np.where(base[:, None] == base[None, :], rapport, 0.0)

@@ -98,6 +98,7 @@ def declare(villager_id, champ_profil: str, colonne_csv: str, requete) -> list[s
 def allergenes_declares(villager_id, requete=None) -> list[str]:
     # Profil ou CSV, plus la requête : une case vide chez nous n'annule pas la requête
     connus = declare(villager_id, "allergens", "declared_allergens", None)
+    # | réunit les deux ensembles, sans doublon
     return sorted(set(connus) | set(nettoyer(requete or [])))
 
 
@@ -119,6 +120,7 @@ def respecte_regimes(category, labels, regimes: list[str]) -> bool:
         return True
     ensemble = set(decouper_liste(labels))
     # Chaque régime déclaré doit être couvert par au moins un label du produit
+    # & garde les labels communs : un résultat vide veut dire « régime non respecté »
     return all(ensemble & REGIMES.get(r, set()) for r in regimes)
 
 
@@ -154,5 +156,6 @@ def filters(table, villager_id, allergenes=None):
     if not declares:
         return table
 
+    # Une valeur vrai/faux par ligne ; ~ l'inverse pour ne garder que les produits sûrs
     a_retirer = table["product_id"].apply(lambda pid: est_a_risque(pid, declares))
     return table[~a_retirer]

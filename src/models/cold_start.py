@@ -89,6 +89,7 @@ class Model:
         table = table.assign(
             preferee=table["subcategory"].isin(self._categories_preferees(villager_id))
         )
+        # map remplace vrai par le bonus et faux par 1, puis on multiplie ligne par ligne
         table["score"] = table["total"] * table["preferee"].map({True: BONUS_CATEGORIE, False: 1.0})
         table = table.sort_values("score", ascending=False)
 
