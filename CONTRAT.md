@@ -198,11 +198,11 @@ Statut : fait, en mock (mémoire).
 
 ## `POST /reco/search-reorder`
 
-Corps : `{ "villagerId": "V-0001", "query": "pain", "productIds": ["FS-0001", "FS-0003"] }` (100 produits au plus).
+Corps : `{ "villager_id": "V-0001", "query": "pain", "product_ids": ["FS-0001", "FS-0003"] }` (100 produits au plus, `villager_id` facultatif).
 
-Réponse `200` : liste au format commun, produits les plus achetés par le villageois d'abord. Les produits inconnus, à risque, en rupture ou ignorés sont retirés.
+Réponse `200` : liste au format commun avec les mêmes produits, ceux que le villageois achète le plus d'abord. Aucun produit n'est ajouté ni retiré ; les produits jamais achetés gardent leur ordre. Un produit à risque (allergène déclaré ou inconnu) passe à la fin. Sans `villager_id`, ou pour un villageois effacé, l'ordre reçu est conservé.
 
-Statut : fait. Format à valider avec l'équipe Web.
+Statut : fait.
 
 ---
 
@@ -218,6 +218,7 @@ Chaque réponse de `/reco/*` porte l'en-tête `X-Request-Id` (UUID). Le corps re
 |---|---|---|
 | `200` | Villageois sans historique | `[]` |
 | `404` | Produit inconnu (`similar`) | `{ "detail": "Produit inconnu" }` |
+| `404` | Villageois effacé (`usual`, `buy-again`) | `{ "detail": "Villageois effacé" }` |
 | `422` | Paramètre invalide (ex. `k=0`) | Détail FastAPI |
 | `503` | Modèle indisponible | `{ "detail": "Modèle indisponible" }` |
 
