@@ -3,3 +3,4 @@
 *.stignore
 *.sync*
 __pycache__
+.coverage
