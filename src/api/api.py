@@ -99,6 +99,12 @@ def suggerer(route: str, appel, villager_id: str | None, k: int):
     return [s for s in resultat if s["product_id"] not in exclus][:k]
 
 
+def refuser_efface(villager_id: str) -> None:
+    # Erreur explicite plutôt qu'une liste vide : le site sait pourquoi il n'y a rien
+    if villager_id in store.effaces:
+        raise HTTPException(status_code=404, detail="Villageois effacé")
+
+
 @app.get("/reco/popular")
 def reco_popular(k: int = Query(10, ge=1, le=50), villager_id: str | None = None,
                  allergens: str | None = None, diets: str | None = None):
@@ -110,8 +116,7 @@ def reco_popular(k: int = Query(10, ge=1, le=50), villager_id: str | None = None
 @app.get("/reco/usual")
 def reco_usual(villager_id: str, k: int = Query(10, ge=1, le=50),
                allergens: str | None = None):
-    if villager_id in store.effaces:
-        return []
+    refuser_efface(villager_id)
     context = {"allergens": liste(allergens)}
     return suggerer("usual", lambda n: habitual.recommend(villager_id, k=n, context=context),
                     villager_id, k)
@@ -119,8 +124,7 @@ def reco_usual(villager_id: str, k: int = Query(10, ge=1, le=50),
 @app.get("/reco/buy-again")
 def reco_buy_again(villager_id: str, k: int = Query(10, ge=1, le=50),
                    allergens: str | None = None):
-    if villager_id in store.effaces:
-        return []
+    refuser_efface(villager_id)
     context = {"allergens": liste(allergens)}
     return suggerer("buy-again", lambda n: buy_again.recommend(villager_id, k=n, context=context),
                     villager_id, k)
@@ -163,15 +167,15 @@ def reco_cold_start(villager_id: str | None = None, k: int = Query(10, ge=1, le=
 @app.post("/reco/search-reorder")
 def reco_search_reorder(recherche: Recherche, allergens: str | None = None):
     villager_id = recherche.villagerId
-    produits = recherche.productIds
-
-    def appel(_):
-        # Un villageois effacé n'a plus d'historique : seul le classement de l'île compte
-        historique_de = None if villager_id in store.effaces else villager_id
-        return reordonner(produits, historique_de, habitual, popular, liste(allergens))
-
-    # k = nombre de produits reçus : on réordonne, on ne raccourcit pas
-    return suggerer("search-reorder", appel, villager_id, len(produits))
+    # Un villageois effacé n'a plus d'historique : il est traité comme un visiteur
+    if villager_id in store.effaces:
+        villager_id = None
+    # Pas de suggerer() ici : on réordonne, on ne retire et on ne coupe rien
+    try:
+        update_data()
+        return reordonner(recherche.productIds, villager_id, habitual, liste(allergens))
+    except Exception:  # noqa: BLE001 - toute panne du modèle devient un 503
+        raise HTTPException(status_code=503, detail="Modèle indisponible")
 
 
 # --- Ce que le site envoie à la reco (contrat, sections 4 et 6) ---
