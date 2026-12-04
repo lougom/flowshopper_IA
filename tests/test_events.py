@@ -138,7 +138,7 @@ def test_effacement_est_idempotent_et_vide_les_donnees():
     assert client.delete("/villagers/V-0001").status_code == 204
     assert client.delete("/villagers/V-0001").status_code == 204
     assert store.events == []
-    assert client.get("/reco/usual", params={"villager_id": "V-0001"}).json() == []
+    assert client.get("/reco/usual", params={"villager_id": "V-0001"}).status_code == 404
     assert envoyer(evenement(id="e2")).json()["rejected"][0]["reason"] == "unknown_villager"
     # Inconnu : succès aussi
     assert client.delete("/villagers/V-4242").status_code == 204
