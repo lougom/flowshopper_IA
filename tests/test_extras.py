@@ -34,4 +34,4 @@ def test_recherche_reordonnee_met_les_habitudes_devant():
     assert r.status_code == 200
     ids = [s["product_id"] for s in r.json()]
     assert ids[0] == prefere
-    assert "FS-9999" not in ids
+    assert sorted(ids) == sorted([*autres, prefere, "FS-9999"])   # même contenu, autre ordre
