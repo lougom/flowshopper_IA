@@ -6,9 +6,15 @@ ne réentraînent pas encore les modèles. Pour passer à un vrai stockage, il s
 de remplacer Store, sans toucher aux routes.
 """
 
+import json
+import os
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 from pydantic import BaseModel, Field, ValidationError
+
+# Fichier où l'on garde la liste des villageois effacés (RGPD)
+FICHIER_EFFACES = Path(os.environ.get("RECO_ERASED_FILE", "effaces.json"))
 
 # Au plus 100 événements par requête (contrat, section 4)
 MAX_LOT = 100
@@ -42,6 +48,7 @@ FEATURE_ROUTES = {
     "dont_forget": ["buy-again"],
     "similar": ["similar"],
     "for_you": ["for-you"],
+    "search_reorder": ["search-reorder"],
     "cold_start": ["cold-start", "for-you"],
 }
 
@@ -70,6 +77,12 @@ class Profil(BaseModel):
     updatedAt: datetime
 
 
+class Recherche(BaseModel):
+    villagerId: str | None = None
+    query: str = Field(min_length=1)
+    productIds: list[str] = Field(max_length=100)
+
+
 class Disponibilite(BaseModel):
     available: bool
     stock: int = Field(ge=0)
@@ -79,10 +92,19 @@ class Disponibilite(BaseModel):
 class Store:
     """Mémoire de la reco. Tout est dans des dictionnaires et des ensembles : simple à remplacer."""
 
-    def __init__(self):
+    def __init__(self, fichier: Path | None = None):
+        self.fichier = fichier
         self.clear()
+        # Les effacements survivent à un redémarrage : sinon le villageois reviendrait par le CSV
+        if fichier is not None and fichier.exists():
+            self.effaces = set(json.loads(fichier.read_text(encoding="utf-8")))
+
+    def _sauver_effaces(self) -> None:
+        if self.fichier is not None:
+            self.fichier.write_text(json.dumps(sorted(self.effaces)), encoding="utf-8")
 
     def clear(self) -> None:
+        # Vide la mémoire seulement, le fichier n'est pas touché
         self.events: list[Evenement] = []
         self.ids_vus: set[str] = set()                       # pour ignorer les doublons
         self.profils: dict[str, Profil] = {}                 # villageois -> profil reçu
@@ -107,6 +129,7 @@ class Store:
     def set_profil(self, villager_id: str, profil: Profil) -> None:
         self.profils[villager_id] = profil
         self.effaces.discard(villager_id)   # un villageois qui se réinscrit n'est plus effacé
+        self._sauver_effaces()
 
     def retirer_profil(self, villager_id: str) -> None:
         # Consentement retiré : on oublie préférences et événements, l'identifiant reste valide
@@ -117,6 +140,7 @@ class Store:
         # Effacement RGPD : comme retirer_profil, et on ignore aussi son historique CSV
         self.retirer_profil(villager_id)
         self.effaces.add(villager_id)
+        self._sauver_effaces()
 
     def _oublier_evenements(self, villager_id: str) -> None:
         self.events = [e for e in self.events if e.villagerId != villager_id]
@@ -144,7 +168,7 @@ class Store:
         return exclus
 
 
-store = Store()
+store = Store(FICHIER_EFFACES)
 
 
 # --- Validation d'un événement ---
